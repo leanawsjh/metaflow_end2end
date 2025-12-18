@@ -62,3 +62,7 @@ cover/
 
 # Metaflow
 .metaflow/
+
+# MLflow
+mlruns/
+*.db
