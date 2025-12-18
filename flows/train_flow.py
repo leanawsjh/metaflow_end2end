@@ -5,6 +5,10 @@ from sklearn.metrics import accuracy_score
 from sklearn.datasets import load_wine
 import mlflow
 import pandas as pd
+from dotenv import load_dotenv
+import os
+
+load_dotenv()
 
 class TrainFlow(FlowSpec):
     """
@@ -17,8 +21,25 @@ class TrainFlow(FlowSpec):
         """
         Load data and start MLflow run.
         """
-        # Set experiment name
-        mlflow.set_experiment("wine_model_flow")
+        experiment_name = "wine_model_flow"
+        bucket = os.getenv("BUCKET_NAME")
+
+        # Configure SQLite backend
+        db_url = "sqlite:///mlflow.db"
+        print(f"Setting MLflow tracking URI to: {db_url}")
+        mlflow.set_tracking_uri(db_url)
+        
+        # correct way to set artifact location is during experiment creation
+        experiment = mlflow.get_experiment_by_name(experiment_name)
+        if experiment is None:
+            if bucket:
+                artifact_uri = f"{bucket}/mlflow"
+                print(f"Creating experiment {experiment_name} with artifact URI: {artifact_uri}")
+                mlflow.create_experiment(experiment_name, artifact_location=artifact_uri)
+            else:
+                mlflow.create_experiment(experiment_name)
+        
+        mlflow.set_experiment(experiment_name)
         
         # Start MLflow run
         self.run = mlflow.start_run()
@@ -92,9 +113,25 @@ class TrainFlow(FlowSpec):
     @step
     def end(self):
         """
-        End the flow.
+        End the flow and upload DB to GCS.
         """
         print("Model training completed successfully.")
+        
+        # Upload mlflow.db to GCS
+        bucket_name_full = os.getenv("BUCKET_NAME")
+        if bucket_name_full:
+            # Strip gs:// prefix if present to get bucket name for storage client
+            bucket_name = bucket_name_full.replace("gs://", "")
+            print(f"Uploading mlflow.db to {bucket_name}...")
+            
+            from google.cloud import storage
+            storage_client = storage.Client()
+            bucket = storage_client.bucket(bucket_name.replace("gs://", ""))
+            blob = bucket.blob("mlflow.db")
+            blob.upload_from_filename("mlflow.db")
+            print("mlflow.db uploaded successfully.")
+        else:
+            print("BUCKET_NAME not set. Skipping DB upload.")
 
 if __name__ == "__main__":
     TrainFlow()
